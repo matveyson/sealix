@@ -1,4 +1,4 @@
-//! `SLX[v1:str:...]` value envelopes.
+//! `SLX[v1:str:...]` value envelopes and `SLXFILE[v1:...]` full-file envelopes.
 
 use zeroize::Zeroizing;
 
@@ -13,7 +13,13 @@ pub const VALUE_MAX: usize = 64 * 1024;
 /// Largest encoded value envelope; anything longer is rejected before decoding.
 pub const VALUE_ENVELOPE_MAX: usize = envelope_len(VALUE_PREFIX.len(), VALUE_MAX);
 
+/// Largest `full`-mode plaintext, so the encoded file stays within the 64 MiB file limit.
+pub const FILE_MAX: usize = 16 * 1024 * 1024;
+pub const FILE_ENVELOPE_MAX: usize = envelope_len(FILE_PREFIX.len(), FILE_MAX);
+
 pub const VALUE_PREFIX: &str = "SLX[v1:str:";
+pub const FILE_PREFIX: &str = "SLXFILE[v1:";
+const FILE_MARK: &str = "SLXFILE[";
 /// Any value starting with this is treated as an envelope, never as plaintext.
 pub const ENVELOPE_MARK: &str = "SLX[";
 
@@ -101,6 +107,45 @@ pub(super) fn open_inner(
     Ok(Zeroizing::new(data.to_vec()))
 }
 
+pub fn is_file_envelope(content: &[u8]) -> bool {
+    content.starts_with(FILE_MARK.as_bytes())
+}
+
+/// Encrypt a whole file's bytes.
+pub fn seal_file(key: &SubKey, content: &[u8]) -> Result<String, Error> {
+    if content.len() > FILE_MAX {
+        return Err(Error::TooLarge);
+    }
+    let payload = key.seal(&codec::encode(codec::TYPE_FILE, content));
+    Ok(format!("{FILE_PREFIX}{}]", codec::b64_encode(&payload)))
+}
+
+/// Structural validation of a sealed file. No trailing newline is accepted.
+pub fn check_file(content: &[u8]) -> Result<Vec<u8>, Error> {
+    if content.len() > FILE_ENVELOPE_MAX {
+        return Err(Error::TooLarge);
+    }
+    let text = std::str::from_utf8(content).map_err(|_| Error::Malformed("not UTF-8"))?;
+    let rest = text
+        .strip_prefix(FILE_MARK)
+        .ok_or(Error::Malformed("missing SLXFILE[ prefix"))?;
+    let rest = rest
+        .strip_suffix(']')
+        .ok_or(Error::Malformed("missing closing bracket"))?;
+    let (version, b64) = rest
+        .split_once(':')
+        .ok_or(Error::Malformed("missing version"))?;
+    if version != "v1" {
+        return Err(Error::Unsupported("envelope version"));
+    }
+    payload(b64, FILE_MAX)
+}
+
+pub fn open_file(key: &SubKey, content: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let payload = check_file(content)?;
+    open_inner(key, &payload, codec::TYPE_FILE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +229,50 @@ mod tests {
         let env = format!("{VALUE_PREFIX}{}]", codec::b64_encode(&payload));
         assert_eq!(
             open_value(&k, env.as_bytes()).unwrap_err(),
+            Error::TypeMismatch
+        );
+    }
+
+    fn file_key() -> SubKey {
+        MasterKey::from_bytes([9; 32]).file_key()
+    }
+
+    #[test]
+    fn file_round_trip() {
+        let content = b"-----BEGIN KEY-----\r\n\x00\xff\n";
+        let env = seal_file(&file_key(), content).unwrap();
+        assert!(env.starts_with(FILE_PREFIX) && is_file_envelope(env.as_bytes()));
+        assert_eq!(
+            &open_file(&file_key(), env.as_bytes()).unwrap()[..],
+            content
+        );
+        // Value and file keys are separate.
+        assert_eq!(open_file(&key(), env.as_bytes()).unwrap_err(), Error::Auth);
+    }
+
+    #[test]
+    fn file_limits() {
+        const { assert!(FILE_ENVELOPE_MAX < 22 * 1024 * 1024) };
+        assert_eq!(
+            seal_file(&file_key(), &vec![0; FILE_MAX + 1]),
+            Err(Error::TooLarge)
+        );
+        let mut env = seal_file(&file_key(), b"x").unwrap();
+        env.push('\n');
+        assert!(check_file(env.as_bytes()).is_err());
+        assert_eq!(
+            check_file(b"SLXFILE[v9:AAAA]").unwrap_err(),
+            Error::Unsupported("envelope version")
+        );
+    }
+
+    #[test]
+    fn value_payload_in_file_envelope_is_type_mismatch() {
+        let k = file_key();
+        let payload = k.seal(&codec::encode(codec::TYPE_STR, b"x"));
+        let env = format!("{FILE_PREFIX}{}]", codec::b64_encode(&payload));
+        assert_eq!(
+            open_file(&k, env.as_bytes()).unwrap_err(),
             Error::TypeMismatch
         );
     }
