@@ -1,0 +1,13 @@
+# Sealix v1 test vectors (design §5). Hex unless noted; text values run to end of line.
+master_key = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+nonce = a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7
+value_plaintext_text = "p@ss w0rd"
+value = SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC]
+file_plaintext = 6c696e65310d0a6c696e65320a
+file = SLXFILE[v1:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3_iLyUkhlVFnbNRp7DQ0IFe4m6YL2huwIveHi-32qy5---97DPyQ4eKPtuYsPw2EX]
+passphrase_text = correct horse battery staple
+salt = 101112131415161718191a1b1c1d1e1f
+kdf_mem_kib = 19456
+kdf_passes = 2
+kdf_lanes = 1
+key = SLXKEY[v1:AQAATAAAAAACARAREhMUFRYXGBkaGxwdHh-goaKjpKWmp6ipqqusra6vsLGys7S1trdOYHXJLWhwLq0vjOxxy-ltGF_CoBmj90xBi3SY9_GedZf--konfxxaFEH1pBnjrPM]

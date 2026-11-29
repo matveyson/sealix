@@ -1,0 +1,26 @@
+# Malformed value envelopes. Format: <expected error> <envelope>
+# Expected errors when opened with the vector master key (tests/fixtures/crypto/v1.txt).
+# malformed and unsupported are detectable without a key, except where marked (inner).
+malformed SLX[
+malformed SLX[]
+malformed SLX[v1:str:]
+malformed SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC
+malformed SLX[v1:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC]
+malformed SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC=]
+malformed SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC==]
+malformed SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU+82xR7cRlXxa4EOKCLZxngQ+nG5w+xRtLIQz_KG2KLacM0fC]
+malformed SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLac]
+malformed SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fCAAAA]
+malformed SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42LAPtDifOGICqt60BNZw9B07gSLradcQ_2Vf_Q9GXUpYEbP9UnOWXL2o-trUsDtHZJMuE-HFoBHKrecHeSpyOc4YsiXwPA6kIr6Quph]
+malformed SLX[v1:str:@@@@]
+malformed SLX[v1:STR:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC]
+malformed SLX[v1:xyz:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC]
+malformed  SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC]
+unsupported SLX[v2:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC]
+unsupported SLX[v1:int:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC]
+unsupported SLX[v1:float:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC]
+unsupported SLX[v1:bool:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmNKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC]
+inner-malformed SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JkW1Vn-WQNjy7_VZbcRlXxa4EOKCLZxngQ-nG-p2dgqfKR7dqfO5fexvfIZ]
+inner-malformed SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JkW1Vn-WQNjy7_VZbcRlXxa4EOKCLZxngQ-nG4nPCs5cNKcMxL3PdzJ-trUsDtHZJMuE-HFoBHKrecHeQRwmCqYPaJd-koH1fBFt_Y]
+type_mismatch SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3QNb42JkW1Vn-WQNjy7_VZbcRlXxa4EOKCLZxngQ-nG5hx9KvU9Dp18OXgkWWTjqN]
+auth SLX[v1:str:oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3Udb42JNMpRmAKiMU-82xR7cRlXxa4EOKCLZxngQ-nG5w-xRtLIQz_KG2KLacM0fC]
