@@ -3,6 +3,7 @@
 pub mod aead;
 pub mod codec;
 pub mod envelope;
+pub mod keyfile;
 
 use std::fmt;
 

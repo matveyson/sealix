@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.89"
 
 [dependencies]
+argon2 = "0.6.0"
 base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"
 clap = { version = "4.6.10", features = ["derive"] }
@@ -12,3 +13,7 @@ getrandom = "0.4.4"
 hkdf = "0.13.0"
 sha2 = "0.11.3"
 zeroize = "1.9.2"
+
+# Argon2 and the ciphers are far too slow unoptimized for tests.
+[profile.dev.package."*"]
+opt-level = 3
