@@ -19,3 +19,6 @@ zeroize = "1.9.2"
 # Argon2 and the ciphers are far too slow unoptimized for tests.
 [profile.dev.package."*"]
 opt-level = 3
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }

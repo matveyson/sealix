@@ -442,6 +442,7 @@ dependencies = [
  "hkdf",
  "sha2",
  "tempfile",
+ "windows-sys 0.101.0",
  "zeroize",
 ]
 

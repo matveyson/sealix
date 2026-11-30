@@ -3,7 +3,8 @@
 use std::{
     fs::{self, File, Permissions},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use anyhow::{Context, Result, bail};
@@ -25,6 +26,115 @@ pub fn read(path: &Path) -> Result<Vec<u8>> {
         bail!("{} exceeds the 64 MiB file limit", path.display());
     }
     Ok(bytes)
+}
+
+/// A managed file as read at the start of an operation. [`replace`] refuses
+/// to overwrite it if it changed in the meantime.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub path: PathBuf,
+    pub bytes: Vec<u8>,
+    id: FileId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileId {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+/// Read a managed file. Symlinks, non-regular files and files with more than
+/// one hard link are rejected: atomic replacement would leave another link
+/// pointing at the old content.
+pub fn load(path: &Path) -> Result<Snapshot> {
+    let (id, bytes) = open_checked(path)?;
+    Ok(Snapshot {
+        path: path.to_path_buf(),
+        bytes,
+        id,
+    })
+}
+
+/// Atomically replace a loaded file, unless it was changed, replaced or
+/// re-linked since it was loaded.
+// ponytail: a write landing between this check and the rename is not detected;
+// closing that needs OS-level mandatory locking, which Sealix doesn't attempt.
+pub fn replace(snap: &Snapshot, bytes: &[u8]) -> Result<()> {
+    let (id, current) = open_checked(&snap.path)?;
+    if id != snap.id || current != snap.bytes {
+        bail!(
+            "{} changed while Sealix was working on it; not replaced",
+            snap.path.display()
+        );
+    }
+    write_atomic(&snap.path, bytes, 0o600)
+}
+
+fn open_checked(path: &Path) -> Result<(FileId, Vec<u8>)> {
+    let meta =
+        fs::symlink_metadata(path).with_context(|| format!("cannot access {}", path.display()))?;
+    if meta.file_type().is_symlink() {
+        bail!(
+            "{} is a symbolic link; symlinks are not supported",
+            path.display()
+        );
+    }
+    if !meta.is_file() {
+        bail!("{} is not a regular file", path.display());
+    }
+    let mut file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let (dev, ino, links) = identity(&file)?;
+    if links > 1 {
+        bail!(
+            "{} has {links} hard links; files with more than one link are not supported",
+            path.display()
+        );
+    }
+    let meta = file.metadata()?;
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    if bytes.len() as u64 > MAX_FILE {
+        bail!("{} exceeds the 64 MiB file limit", path.display());
+    }
+    let id = FileId {
+        dev,
+        ino,
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    };
+    Ok((id, bytes))
+}
+
+/// (device, inode, link count) of an open file.
+#[cfg(unix)]
+fn identity(file: &File) -> Result<(u64, u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata()?;
+    Ok((meta.dev(), meta.ino(), meta.nlink()))
+}
+
+#[cfg(windows)]
+fn identity(file: &File) -> Result<(u64, u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    // SAFETY: plain-data struct filled by the call; the handle is open for its duration.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Ok((
+        info.dwVolumeSerialNumber.into(),
+        index,
+        info.nNumberOfLinks.into(),
+    ))
 }
 
 /// Atomically replace (or create) `path` with `bytes`: temporary file in the
@@ -156,6 +266,45 @@ mod tests {
         f.set_len(MAX_FILE).unwrap();
         assert_eq!(read(&path).unwrap().len() as u64, MAX_FILE);
         assert!(write_atomic(&path, &vec![0; MAX_FILE as usize + 1], 0o600).is_err());
+    }
+
+    #[test]
+    fn replace_checks_for_concurrent_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        fs::write(&path, "A=1\n").unwrap();
+        let snap = load(&path).unwrap();
+        replace(&snap, b"A=sealed\n").unwrap();
+        assert_eq!(read(&path).unwrap(), b"A=sealed\n");
+        // The snapshot is stale now: the file was replaced since it was loaded.
+        assert!(replace(&snap, b"A=again\n").is_err());
+
+        let snap = load(&path).unwrap();
+        fs::write(&path, "A=edited\n").unwrap();
+        let err = replace(&snap, b"A=x\n").unwrap_err();
+        assert!(err.to_string().contains("changed"), "{err}");
+        assert_eq!(read(&path).unwrap(), b"A=edited\n");
+    }
+
+    #[test]
+    fn rejects_hard_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        fs::write(&path, "x").unwrap();
+        fs::hard_link(&path, dir.path().join("b")).unwrap();
+        assert!(load(&path).unwrap_err().to_string().contains("hard links"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinks_and_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        fs::write(&path, "x").unwrap();
+        std::os::unix::fs::symlink(&path, dir.path().join("link")).unwrap();
+        assert!(load(&dir.path().join("link")).is_err());
+        assert!(load(dir.path()).is_err());
+        assert!(load(&path).is_ok());
     }
 
     #[test]
