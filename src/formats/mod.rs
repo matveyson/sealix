@@ -1,6 +1,7 @@
 //! Source-preserving format adapters (design §6).
 
 pub mod dotenv;
+pub mod policy;
 
 use std::ops::Range;
 
