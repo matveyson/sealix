@@ -1,6 +1,9 @@
+pub mod cli;
 pub mod config;
 pub mod crypto;
 pub mod formats;
+pub mod prompt;
+pub mod report;
 pub mod select;
 pub mod state;
 pub mod storage;
