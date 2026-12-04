@@ -8,7 +8,8 @@ use super::Context;
 use crate::{
     config::{self, CONFIG_NAME, FileRule, Mode, Project},
     crypto::{aead::MasterKey, keyfile},
-    state, storage,
+    formats::Format,
+    scan, select, state, storage,
 };
 
 const USER_CONFIG: &str =
@@ -24,10 +25,13 @@ pub fn run(ctx: &mut Context) -> Result<()> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "project".into());
-    let project = ctx
-        .io
-        .line(&format!("Project name [{default_name}]: "), &default_name)?;
-    let files: Vec<FileRule> = vec![];
+    let candidates = scan::scan(&root)?;
+    let mut files = propose(&candidates);
+    let mut project = default_name;
+    if !review(ctx, &candidates, &mut files, &mut project)? {
+        eprintln!("Nothing was changed.");
+        return Ok(());
+    }
 
     let passphrase = ctx.io.new_passphrase()?;
     let master = MasterKey::generate();
@@ -37,6 +41,146 @@ pub fn run(ctx: &mut Context) -> Result<()> {
     storage::write_atomic(&root.join(CONFIG_NAME), text.as_bytes(), 0o644)?;
     eprintln!("Created {CONFIG_NAME}. Commit it: it holds the passphrase-protected project key.");
     Ok(())
+}
+
+/// Proposed rules: root-level `.env` files become one `.env*` rule with the
+/// template files excluded; everything else is listed by exact path.
+pub fn propose(candidates: &[String]) -> Vec<FileRule> {
+    let mut rules = Vec::new();
+    if candidates
+        .iter()
+        .any(|c| c == ".env" || c.starts_with(".env."))
+    {
+        rules.push(FileRule {
+            path: ".env*".into(),
+            mode: Mode::Values,
+            exclude: scan::ENV_TEMPLATES.iter().map(|s| s.to_string()).collect(),
+            skip: vec![],
+        });
+    }
+    for c in candidates {
+        if c == ".env" || c.starts_with(".env.") {
+            continue;
+        }
+        let mode = match Format::for_path(Path::new(c)) {
+            Some(_) => Mode::Values,
+            None => Mode::Full,
+        };
+        rules.push(FileRule {
+            path: escape_glob(c),
+            mode,
+            exclude: vec![],
+            skip: vec![],
+        });
+    }
+    rules
+}
+
+fn escape_glob(path: &str) -> String {
+    let mut out = String::new();
+    for c in path.chars() {
+        if matches!(c, '*' | '?' | '[' | ']' | '{' | '}' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Preview and edit the proposal. Nothing is written before this returns true.
+fn review(
+    ctx: &mut Context,
+    candidates: &[String],
+    files: &mut Vec<FileRule>,
+    project: &mut String,
+) -> Result<bool> {
+    if candidates.is_empty() {
+        eprintln!("No likely secret files found (scanned by file name only).");
+    } else {
+        eprintln!("Likely secret files (values are never shown):");
+        for c in candidates {
+            eprintln!("  {c}");
+        }
+    }
+    loop {
+        eprintln!("\nProposed {CONFIG_NAME} for project {project:?}:");
+        for (i, f) in files.iter().enumerate() {
+            let mode = if f.mode == Mode::Values {
+                "values"
+            } else {
+                "full"
+            };
+            let exclude = if f.exclude.is_empty() {
+                String::new()
+            } else {
+                format!("  (excluding {})", f.exclude.join(", "))
+            };
+            eprintln!("  {}. {:<24} {mode}{exclude}", i + 1, f.path);
+        }
+        if files.is_empty() {
+            eprintln!("  (no files)");
+        }
+        eprintln!(
+            "Commands: Enter to accept, `a PATTERN` add, `r N` remove, `m N` switch mode, `n NAME` project name, `p` print YAML, `q` quit"
+        );
+        let answer = ctx.io.line("> ", "")?;
+        let (cmd, arg) = answer.trim().split_once(' ').unwrap_or((answer.trim(), ""));
+        let index = |arg: &str| {
+            arg.trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=files.len()).contains(n))
+                .map(|n| n - 1)
+        };
+        match cmd {
+            "" => return Ok(true),
+            "q" => return Ok(false),
+            "a" if !arg.trim().is_empty() => {
+                let path = arg.trim().to_string();
+                if let Err(e) =
+                    config::check_pattern(&path).and_then(|()| select::check_glob(&path))
+                {
+                    eprintln!("Invalid pattern: {e:#}");
+                    continue;
+                }
+                let mode = match Format::for_path(Path::new(&path)) {
+                    Some(_) => Mode::Values,
+                    None => Mode::Full,
+                };
+                files.push(FileRule {
+                    path,
+                    mode,
+                    exclude: vec![],
+                    skip: vec![],
+                });
+            }
+            "r" => match index(arg) {
+                Some(i) => drop(files.remove(i)),
+                None => eprintln!("No such entry."),
+            },
+            "m" => match index(arg) {
+                Some(i) => {
+                    files[i].mode = if files[i].mode == Mode::Values {
+                        Mode::Full
+                    } else {
+                        Mode::Values
+                    }
+                }
+                None => eprintln!("No such entry."),
+            },
+            "n" if !arg.trim().is_empty() => *project = arg.trim().to_string(),
+            "p" => eprint!(
+                "{}",
+                render(
+                    project,
+                    "<generated>",
+                    "<created after confirmation>",
+                    files
+                )
+            ),
+            _ => eprintln!("Unknown command."),
+        }
+    }
 }
 
 fn bootstrap_user_storage(ctx: &Context) -> Result<()> {
@@ -136,7 +280,7 @@ mod tests {
     #[test]
     fn creates_config_with_working_key() {
         let sb = Sandbox::new();
-        let mut io = Scripted::new(&["my \"app\"", PASS, PASS]);
+        let mut io = Scripted::new(&["n my \"app\"", "", PASS, PASS]);
         run(&mut sb.ctx(&mut io)).unwrap();
         let p = Project::load(sb.root.path()).unwrap();
         assert_eq!(p.config.project, "my \"app\"");
@@ -160,6 +304,52 @@ mod tests {
         let sb = Sandbox::new();
         sb.write(".sealixrc", "");
         assert!(run(&mut sb.ctx(&mut Scripted::new(&[]))).is_err());
+    }
+
+    #[test]
+    fn scan_preview_and_edit() {
+        let sb = Sandbox::new();
+        sb.write(".env", "A=1\n");
+        sb.write(".env.example", "A=\n");
+        sb.write("certs/tls.pem", "pem");
+        sb.write("certs/ca.pem", "pem");
+        // remove ca.pem, add a bad and a good pattern, toggle mode, rename, accept.
+        let mut io = Scripted::new(&[
+            "r 2",
+            "a ../x",
+            "a config/*.json",
+            "m 3",
+            "n demo",
+            "",
+            PASS,
+            PASS,
+        ]);
+        run(&mut sb.ctx(&mut io)).unwrap();
+        let p = Project::load(sb.root.path()).unwrap();
+        assert_eq!(p.config.project, "demo");
+        let rules: Vec<_> = p
+            .config
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.mode))
+            .collect();
+        assert_eq!(
+            rules,
+            [
+                (".env*", Mode::Values),
+                ("certs/tls.pem", Mode::Full),
+                ("config/*.json", Mode::Values)
+            ]
+        );
+        assert_eq!(p.config.files[0].exclude.len(), 3);
+    }
+
+    #[test]
+    fn quitting_writes_nothing() {
+        let sb = Sandbox::new();
+        sb.write(".env", "A=1\n");
+        run(&mut sb.ctx(&mut Scripted::new(&["q"]))).unwrap();
+        assert!(!sb.root.path().join(CONFIG_NAME).exists());
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod formats;
 pub mod prompt;
 pub mod report;
+pub mod scan;
 pub mod select;
 pub mod state;
 pub mod storage;

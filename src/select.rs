@@ -51,6 +51,10 @@ fn glob(pattern: &str) -> Result<GlobMatcher> {
         .compile_matcher())
 }
 
+pub fn check_glob(pattern: &str) -> Result<()> {
+    glob(pattern).map(drop)
+}
+
 /// Every file under `root` matched by the configuration. Overlapping rules
 /// with different modes are an error, raised before anything is changed.
 pub fn resolve(root: &Path, config: &Config) -> Result<Selection> {

@@ -118,7 +118,7 @@ pub fn parse(bytes: &[u8]) -> Result<Config> {
     Ok(config)
 }
 
-fn check_pattern(pattern: &str) -> Result<()> {
+pub fn check_pattern(pattern: &str) -> Result<()> {
     ensure!(!pattern.is_empty(), "empty");
     ensure!(!pattern.contains('\\'), "use `/` as the separator");
     let path = Path::new(pattern);
