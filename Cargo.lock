@@ -659,6 +659,7 @@ dependencies = [
  "getrandom",
  "globset",
  "hkdf",
+ "hmac",
  "rpassword",
  "serde",
  "serde-saphyr",
