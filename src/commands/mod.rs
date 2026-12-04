@@ -2,6 +2,7 @@
 //! scripted input, temporary state directories and cheap KDF parameters.
 
 pub mod init;
+pub mod seal;
 
 use std::path::PathBuf;
 
@@ -9,7 +10,7 @@ use anyhow::Result;
 
 use crate::{
     config::Project,
-    crypto::keyfile::KdfParams,
+    crypto::{self, aead::MasterKey, keyfile::KdfParams},
     prompt::Interaction,
     state::{self, ProjectState},
 };
@@ -42,6 +43,19 @@ impl<'a> Context<'a> {
     pub fn project_state(&self, project: &Project) -> Result<ProjectState> {
         ProjectState::at(&self.state_root, &project.config.id, &project.root)
     }
+}
+
+/// Ask for the passphrase (up to three attempts) and unwrap the master key.
+pub fn unlock(ctx: &mut Context, project: &Project) -> Result<MasterKey> {
+    for _ in 0..3 {
+        let pass = ctx.io.passphrase("Passphrase: ")?;
+        match project.key.unwrap_key(pass.as_bytes()) {
+            Ok(key) => return Ok(key),
+            Err(crypto::Error::Auth) => eprintln!("Wrong passphrase."),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    anyhow::bail!("wrong passphrase")
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use clap::Parser;
 
 use sealix::{
     cli::{Cli, Command},
-    commands::{Context, init},
+    commands::{Context, init, seal},
     prompt::Terminal,
     report::EXIT_ERROR,
 };
@@ -24,8 +24,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let mut io = Terminal;
     let mut ctx = Context::from_env(&mut io)?;
     let name = match cli.command {
-        Command::Init => return init::run(&mut ctx).map(|()| ExitCode::SUCCESS),
-        Command::Seal(_) => "seal",
+        Command::Init => return init::run(&mut ctx),
+        Command::Seal(args) => return seal::run(&mut ctx, &args.files),
         Command::Reveal(_) => "reveal",
         Command::Env(_) => "env",
         Command::Status(_) => "status",

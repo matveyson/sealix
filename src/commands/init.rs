@@ -1,10 +1,10 @@
 //! `sealix init` (design §9).
 
-use std::path::Path;
+use std::{path::Path, process::ExitCode};
 
 use anyhow::{Result, bail};
 
-use super::Context;
+use super::{Context, seal};
 use crate::{
     config::{self, CONFIG_NAME, FileRule, Mode, Project},
     crypto::{aead::MasterKey, keyfile},
@@ -15,11 +15,12 @@ use crate::{
 const USER_CONFIG: &str =
     "# Sealix user configuration.\n# Session settings apply from 0.2:\n# session:\n#   ttl: 4h\n";
 
-pub fn run(ctx: &mut Context) -> Result<()> {
+pub fn run(ctx: &mut Context) -> Result<ExitCode> {
     bootstrap_user_storage(ctx)?;
     let root = ctx.cwd.clone();
     if let Some(existing) = existing_project(&root)? {
-        return inspect(&existing);
+        inspect(&existing);
+        return Ok(ExitCode::SUCCESS);
     }
     let default_name = root
         .file_name()
@@ -30,7 +31,7 @@ pub fn run(ctx: &mut Context) -> Result<()> {
     let mut project = default_name;
     if !review(ctx, &candidates, &mut files, &mut project)? {
         eprintln!("Nothing was changed.");
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     let passphrase = ctx.io.new_passphrase()?;
@@ -38,9 +39,17 @@ pub fn run(ctx: &mut Context) -> Result<()> {
     let key = keyfile::wrap(&master, passphrase.as_bytes(), ctx.kdf)?;
     let text = render(&project, &config::new_project_id(), &key, &files);
     config::parse(text.as_bytes())?;
+    // Written durably before anything is encrypted, and never removed afterwards.
     storage::write_atomic(&root.join(CONFIG_NAME), text.as_bytes(), 0o644)?;
     eprintln!("Created {CONFIG_NAME}. Commit it: it holds the passphrase-protected project key.");
-    Ok(())
+
+    if files.is_empty() || !ctx.io.confirm("Seal the configured files now?", true)? {
+        eprintln!("Files remain plaintext. Run `sealix seal` to encrypt them.");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let project = Project::load(&root)?;
+    let _lock = ctx.project_state(&project)?.lock_exclusive()?;
+    seal::execute(ctx, &project, &[], Some(master))
 }
 
 /// Proposed rules: root-level `.env` files become one `.env*` rule with the
@@ -211,7 +220,7 @@ fn existing_project(root: &Path) -> Result<Option<Project>> {
     Ok(None)
 }
 
-fn inspect(project: &Project) -> Result<()> {
+fn inspect(project: &Project) {
     let c = &project.config;
     eprintln!(
         "This directory is already a Sealix project ({}).",
@@ -224,7 +233,6 @@ fn inspect(project: &Project) -> Result<()> {
     eprintln!(
         "Edit {CONFIG_NAME} to change the file list; use `sealix passwd` to change the passphrase."
     );
-    Ok(())
 }
 
 /// Render `.sealixrc.yaml`; every string is double-quoted.
@@ -281,7 +289,7 @@ mod tests {
     fn creates_config_with_working_key() {
         let sb = Sandbox::new();
         let mut io = Scripted::new(&["n my \"app\"", "", PASS, PASS]);
-        run(&mut sb.ctx(&mut io)).unwrap();
+        assert_eq!(run(&mut sb.ctx(&mut io)).unwrap(), ExitCode::SUCCESS);
         let p = Project::load(sb.root.path()).unwrap();
         assert_eq!(p.config.project, "my \"app\"");
         assert!(p.key.unwrap_key(PASS.as_bytes()).is_ok());
@@ -291,10 +299,11 @@ mod tests {
     #[test]
     fn never_overwrites_an_existing_key() {
         let sb = Sandbox::new();
-        run(&mut sb.ctx(&mut Scripted::new(&["", PASS, PASS]))).unwrap();
+        let mut io = Scripted::new(&["", PASS, PASS]);
+        assert_eq!(run(&mut sb.ctx(&mut io)).unwrap(), ExitCode::SUCCESS);
         let before = sb.read(CONFIG_NAME);
         let mut io = Scripted::new(&[]);
-        run(&mut sb.ctx(&mut io)).unwrap();
+        assert_eq!(run(&mut sb.ctx(&mut io)).unwrap(), ExitCode::SUCCESS);
         assert_eq!(sb.read(CONFIG_NAME), before);
         assert!(io.asked.is_empty());
     }
@@ -323,8 +332,9 @@ mod tests {
             "",
             PASS,
             PASS,
+            "n",
         ]);
-        run(&mut sb.ctx(&mut io)).unwrap();
+        assert_eq!(run(&mut sb.ctx(&mut io)).unwrap(), ExitCode::SUCCESS);
         let p = Project::load(sb.root.path()).unwrap();
         assert_eq!(p.config.project, "demo");
         let rules: Vec<_> = p
@@ -345,10 +355,21 @@ mod tests {
     }
 
     #[test]
+    fn optional_seal_uses_the_new_key() {
+        let sb = Sandbox::new();
+        sb.write(".env", "A=1\n");
+        let mut io = Scripted::new(&["", PASS, PASS, "y"]);
+        assert_eq!(run(&mut sb.ctx(&mut io)).unwrap(), ExitCode::SUCCESS);
+        assert!(sb.read(".env").starts_with("A=SLX[v1:str:"));
+        assert_eq!(io.asked.len(), 4, "no second passphrase prompt");
+    }
+
+    #[test]
     fn quitting_writes_nothing() {
         let sb = Sandbox::new();
         sb.write(".env", "A=1\n");
-        run(&mut sb.ctx(&mut Scripted::new(&["q"]))).unwrap();
+        let mut io = Scripted::new(&["q"]);
+        assert_eq!(run(&mut sb.ctx(&mut io)).unwrap(), ExitCode::SUCCESS);
         assert!(!sb.root.path().join(CONFIG_NAME).exists());
     }
 
