@@ -66,6 +66,12 @@ pub(crate) mod testing {
 
     pub const PASS: &str = "correct horse battery";
 
+    /// Assert a command completed with exit code 0.
+    #[track_caller]
+    pub fn ok(result: Result<std::process::ExitCode>) {
+        assert_eq!(result.unwrap(), std::process::ExitCode::SUCCESS);
+    }
+
     /// A temporary project directory and state directory.
     pub struct Sandbox {
         pub root: tempfile::TempDir,

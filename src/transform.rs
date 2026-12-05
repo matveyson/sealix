@@ -18,6 +18,27 @@ pub struct Sealed {
     pub warnings: Vec<String>,
     /// Values encrypted afresh.
     pub encrypted: usize,
+    /// Values restored from the reveal cache.
+    pub restored: usize,
+}
+
+/// No cache: every plaintext needs the key.
+pub fn no_cache(_: &str, _: &[u8]) -> Option<String> {
+    None
+}
+
+/// A cached ciphertext must be a well-formed envelope of the kind the mode
+/// requires; with a key it must also decrypt to the current plaintext.
+fn restorable(file: &Managed, ct: &str, raw: &[u8], key: Option<&MasterKey>) -> bool {
+    let ct = ct.as_bytes();
+    match (file.mode, key) {
+        (Mode::Full, None) => envelope::check_file(ct).is_ok(),
+        (Mode::Values, None) => envelope::check_value(ct).is_ok(),
+        (Mode::Full, Some(k)) => envelope::open_file(&k.file_key(), ct).is_ok_and(|p| *p == raw),
+        (Mode::Values, Some(k)) => {
+            envelope::open_value(&k.value_key(), ct).is_ok_and(|p| *p == raw)
+        }
+    }
 }
 
 /// Cache identity of a scalar (values mode); empty for a whole file (full mode).
@@ -28,11 +49,18 @@ pub fn entry_id(a: &Analysis, index: usize) -> String {
         .unwrap_or_default()
 }
 
-/// Compute the sealed form of `src`. Plaintext selected by policy is
-/// encrypted with `key`; without a key it is left as is and listed as
-/// unresolved. Existing envelopes are kept byte for byte, and authenticated
+/// Compute the sealed form of `src`. Unchanged plaintext gets its original
+/// ciphertext back from `restore` (the reveal cache, keyed by entry id and
+/// current raw bytes); other plaintext selected by policy is encrypted with
+/// `key`, or, without a key, left as is and listed as unresolved. Existing envelopes are kept byte for byte, and authenticated
 /// when a key is given.
-pub fn seal(file: &Managed, src: &[u8], a: &Analysis, key: Option<&MasterKey>) -> Sealed {
+pub fn seal(
+    file: &Managed,
+    src: &[u8],
+    a: &Analysis,
+    key: Option<&MasterKey>,
+    restore: &dyn Fn(&str, &[u8]) -> Option<String>,
+) -> Sealed {
     let mut out = Sealed::default();
     let mut edits = Vec::new();
     let label = |id: &str| {
@@ -83,6 +111,11 @@ pub fn seal(file: &Managed, src: &[u8], a: &Analysis, key: Option<&MasterKey>) -
                 }
             }
             Item::Plain => {
+                if let Some(ct) = restore(&id, raw).filter(|ct| restorable(file, ct, raw, key)) {
+                    out.restored += 1;
+                    edits.push((span, wrap(file, &ct)));
+                    continue;
+                }
                 let Some(key) = key else {
                     out.unresolved.push(label(&id));
                     continue;
@@ -136,7 +169,7 @@ mod tests {
         let src = b"# c\nexport A=\"x y\" # note\nB=1\n# sealix-skip\nHOST=h\n";
         let f = env_file();
         let a = analyze(&f, src).unwrap();
-        let s = seal(&f, src, &a, Some(&key));
+        let s = seal(&f, src, &a, Some(&key), &no_cache);
         assert!(s.problems.is_empty() && s.unresolved.is_empty());
         assert_eq!(s.encrypted, 2);
         let text = String::from_utf8(s.bytes.clone()).unwrap();
@@ -146,7 +179,13 @@ mod tests {
         assert_eq!(analyze(&f, &s.bytes).unwrap().state(), FileState::Sealed);
 
         // Idempotent: a second seal changes nothing.
-        let again = seal(&f, &s.bytes, &analyze(&f, &s.bytes).unwrap(), Some(&key));
+        let again = seal(
+            &f,
+            &s.bytes,
+            &analyze(&f, &s.bytes).unwrap(),
+            Some(&key),
+            &no_cache,
+        );
         assert_eq!(again.bytes, s.bytes);
         assert_eq!(again.encrypted, 0);
     }
@@ -155,7 +194,7 @@ mod tests {
     fn without_key_plaintext_is_unresolved() {
         let src = b"A=1\nB=2\n";
         let f = env_file();
-        let s = seal(&f, src, &analyze(&f, src).unwrap(), None);
+        let s = seal(&f, src, &analyze(&f, src).unwrap(), None, &no_cache);
         assert_eq!(s.unresolved, [".env A", ".env B"]);
         assert_eq!(s.bytes, src);
     }
@@ -171,10 +210,38 @@ mod tests {
             src.as_bytes(),
             &analyze(&f, src.as_bytes()).unwrap(),
             Some(&key),
+            &no_cache,
         );
         assert_eq!(s.problems.len(), 2, "{:?}", s.problems);
         let text = String::from_utf8(s.bytes).unwrap();
         assert!(text.starts_with(&format!("A=SLX[v1:str:bad]\nB={foreign}\nC=SLX[")));
+    }
+
+    #[test]
+    fn restores_from_cache_without_key() {
+        let key = MasterKey::generate();
+        let ct = envelope::seal_value(&key.value_key(), b"1").unwrap();
+        let f = env_file();
+        let src = b"A=1\nB=2\n";
+        let restore = |id: &str, raw: &[u8]| (id == "A#0" && raw == b"1").then(|| ct.clone());
+        let s = seal(&f, src, &analyze(&f, src).unwrap(), None, &restore);
+        assert_eq!(s.restored, 1);
+        assert_eq!(s.unresolved, [".env B"]);
+        assert_eq!(s.bytes, format!("A={ct}\nB=2\n").into_bytes());
+
+        // A malformed cached ciphertext is never restored.
+        let bad = |_: &str, _: &[u8]| Some("SLX[v1:str:nope]".to_string());
+        let s = seal(&f, src, &analyze(&f, src).unwrap(), None, &bad);
+        assert_eq!(s.restored, 0);
+        // With a key, a cached ciphertext must decrypt to the current value.
+        let s = seal(
+            &f,
+            b"A=2\n",
+            &analyze(&f, b"A=2\n").unwrap(),
+            Some(&key),
+            &|_, _| Some(ct.clone()),
+        );
+        assert_eq!((s.restored, s.encrypted), (0, 1));
     }
 
     #[test]
@@ -185,7 +252,7 @@ mod tests {
             ..env_file()
         };
         let src = b"-----BEGIN KEY-----\n";
-        let s = seal(&f, src, &analyze(&f, src).unwrap(), Some(&key));
+        let s = seal(&f, src, &analyze(&f, src).unwrap(), Some(&key), &no_cache);
         assert!(envelope::is_file_envelope(&s.bytes));
         assert_eq!(
             &envelope::open_file(&key.file_key(), &s.bytes).unwrap()[..],
