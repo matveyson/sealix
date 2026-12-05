@@ -2,6 +2,7 @@
 //! scripted input, temporary state directories and cheap KDF parameters.
 
 pub mod init;
+pub mod reveal;
 pub mod seal;
 
 use std::path::PathBuf;

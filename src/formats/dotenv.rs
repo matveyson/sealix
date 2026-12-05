@@ -101,6 +101,20 @@ pub fn parse(src: &[u8]) -> Result<Doc, ParseError> {
     Ok(doc)
 }
 
+/// Whether `raw` is exactly one value in this dialect (used to validate
+/// ciphertext restored from another file).
+pub fn is_value(raw: &[u8]) -> bool {
+    let line = [b"K=", raw].concat();
+    match parse(&line) {
+        Ok(doc) => {
+            doc.comments.is_empty()
+                && doc.scalars.len() == 1
+                && doc.scalars[0].span == (2..line.len())
+        }
+        Err(_) => false,
+    }
+}
+
 fn is_space(b: u8) -> bool {
     b == b' ' || b == b'\t'
 }
@@ -146,6 +160,16 @@ mod tests {
         assert_eq!(one("export A=1"), s("1", "1"));
         assert_eq!(spans("export=1")[0].0, "export#0");
         assert_eq!(one("A=#x"), s("#x", "#x"));
+    }
+
+    #[test]
+    fn single_values() {
+        for ok in ["abc", "\"a # b\"", "'x'", "", "a#b"] {
+            assert!(is_value(ok.as_bytes()), "{ok}");
+        }
+        for bad in ["a\nb", "\"open", "a #c", "'x' y", " a"] {
+            assert!(!is_value(bad.as_bytes()), "{bad}");
+        }
     }
 
     #[test]

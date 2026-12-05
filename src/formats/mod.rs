@@ -32,6 +32,13 @@ impl Format {
             Format::Dotenv => dotenv::parse(src),
         }
     }
+
+    /// Whether restored bytes form exactly one string scalar in this format.
+    pub fn is_scalar(self, raw: &[u8]) -> bool {
+        match self {
+            Format::Dotenv => dotenv::is_value(raw),
+        }
+    }
 }
 
 /// How one scalar (or a whole `full`-mode file) stands with respect to policy.
