@@ -1,0 +1,145 @@
+//! Crash injection for `reveal`/`seal` ordering (design §7): a crash at any
+//! durability step never loses a ciphertext, and rerunning the command
+//! converges to the same diff-free result.
+
+use crate::{
+    cache::{Cache, Loaded},
+    commands::{
+        init, reveal, seal,
+        testing::{PASS, Sandbox, ok},
+    },
+    prompt::Scripted,
+    storage::{crash_after, crashed},
+};
+
+const FILES: [&str; 3] = [".env", ".env.local", "certs/tls.pem"];
+
+fn sealed_project() -> (Sandbox, Vec<String>) {
+    let sb = Sandbox::new();
+    sb.write(".env", "A=1\nB=\"two\"\n");
+    sb.write(".env.local", "C=3\n");
+    sb.write("certs/tls.pem", "-----BEGIN-----\n");
+    ok(init::run(
+        &mut sb.ctx(&mut Scripted::new(&["", PASS, PASS, "y"])),
+    ));
+    let sealed = FILES.iter().map(|f| sb.read(f)).collect();
+    (sb, sealed)
+}
+
+/// Envelopes in the sealed snapshot.
+fn envelopes(sealed: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for text in sealed {
+        if text.starts_with("SLXFILE[") {
+            out.push(text.clone());
+            continue;
+        }
+        for line in text.lines() {
+            if let Some((_, v)) = line.split_once('=') {
+                out.push(v.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Invariant: every original ciphertext is in its file or in the cache.
+fn assert_no_ciphertext_lost(sb: &Sandbox, sealed: &[String], step: usize) {
+    let mut io = Scripted::detached();
+    let ctx = sb.ctx(&mut io);
+    let project = ctx.project().unwrap();
+    let cached: Vec<String> = match Cache::load(&ctx.project_state(&project).unwrap()).unwrap() {
+        Loaded::Valid(c) => c
+            .entries()
+            .iter()
+            .map(|e| String::from_utf8(e.ciphertext.clone()).unwrap())
+            .collect(),
+        Loaded::Missing => vec![],
+        Loaded::Corrupt => panic!("step {step}: corrupt cache"),
+    };
+    let current: String = FILES.iter().map(|f| sb.read(f)).collect();
+    for ct in envelopes(sealed) {
+        assert!(
+            current.contains(&ct) || cached.contains(&ct),
+            "step {step}: ciphertext lost"
+        );
+    }
+}
+
+fn assert_files(sb: &Sandbox, expected: &[String], step: usize) {
+    for (f, want) in FILES.iter().zip(expected) {
+        assert_eq!(&sb.read(f), want, "step {step}: {f}");
+    }
+}
+
+#[test]
+fn crash_during_reveal() {
+    for step in 0.. {
+        let (sb, sealed) = sealed_project();
+        crash_after(Some(step));
+        let result = reveal::run(&mut sb.ctx(&mut Scripted::new(&[PASS])), &[]);
+        crash_after(None);
+        if !crashed() {
+            ok(result);
+            assert!(step > 3, "too few durability steps exercised");
+            break;
+        }
+        assert_no_ciphertext_lost(&sb, &sealed, step);
+        // Recovery: reveal again, then a keyless seal gives back identical bytes.
+        ok(reveal::run(&mut sb.ctx(&mut Scripted::new(&[PASS])), &[]));
+        assert_eq!(sb.read(".env"), "A=1\nB=\"two\"\n", "step {step}");
+        ok(seal::run(&mut sb.ctx(&mut Scripted::detached()), &[]));
+        assert_files(&sb, &sealed, step);
+    }
+}
+
+#[test]
+fn crash_during_seal() {
+    for step in 0.. {
+        let (sb, sealed) = sealed_project();
+        ok(reveal::run(&mut sb.ctx(&mut Scripted::new(&[PASS])), &[]));
+        crash_after(Some(step));
+        let result = seal::run(&mut sb.ctx(&mut Scripted::detached()), &[]);
+        crash_after(None);
+        if !crashed() {
+            ok(result);
+            assert_files(&sb, &sealed, step);
+            assert!(step > 3, "too few durability steps exercised");
+            break;
+        }
+        assert_no_ciphertext_lost(&sb, &sealed, step);
+        // Recovery: seal again without a key; still no diff.
+        ok(seal::run(&mut sb.ctx(&mut Scripted::detached()), &[]));
+        assert_files(&sb, &sealed, step);
+    }
+}
+
+#[test]
+fn crash_during_seal_with_a_changed_value() {
+    for step in 0.. {
+        let (sb, sealed) = sealed_project();
+        ok(reveal::run(&mut sb.ctx(&mut Scripted::new(&[PASS])), &[]));
+        sb.write(".env", "A=1\nB=\"changed\"\n");
+        crash_after(Some(step));
+        // A crash after the files are sealed (cache cleanup) is only a warning.
+        let _ = seal::run(&mut sb.ctx(&mut Scripted::new(&[PASS])), &[]);
+        crash_after(None);
+        let done = !crashed();
+        if !done {
+            ok(seal::run(&mut sb.ctx(&mut Scripted::new(&[PASS])), &[]));
+        }
+        // Unchanged values keep their ciphertext; only B differs.
+        let a_line = sealed[0].lines().next().unwrap();
+        let env = sb.read(".env");
+        assert!(
+            env.starts_with(&format!("{a_line}\nB=SLX[v1:str:")),
+            "step {step}"
+        );
+        assert_ne!(env, sealed[0]);
+        assert_eq!(sb.read(".env.local"), sealed[1], "step {step}");
+        assert_eq!(sb.read("certs/tls.pem"), sealed[2], "step {step}");
+        if done {
+            break;
+        }
+    }
+}

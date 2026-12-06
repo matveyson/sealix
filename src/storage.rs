@@ -152,6 +152,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8], new_mode: u32) -> Result<()> {
         Ok(meta) => Some(meta.permissions()),
         Err(_) => new_permissions(new_mode),
     };
+    fail_point("write.begin")?;
     let mut tmp = tempfile::Builder::new()
         .prefix(TEMP_PREFIX)
         .tempfile_in(dir)
@@ -202,6 +203,8 @@ fn new_permissions(_mode: u32) -> Option<Permissions> {
 #[cfg(test)]
 thread_local! {
     static FAIL_AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static CRASH: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static CRASHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Test-only crash injection: makes the named step fail as if the process died there.
@@ -210,10 +213,37 @@ pub(crate) fn set_fail_point(name: Option<&str>) {
     FAIL_AT.with(|f| *f.borrow_mut() = name.map(str::to_string));
 }
 
+/// Test-only: let `n` durability steps pass, then "die": that step and every
+/// later one fails, so nothing more reaches the disk. `None` disarms.
+#[cfg(test)]
+pub(crate) fn crash_after(n: Option<usize>) {
+    CRASH.set(n);
+    if n.is_some() {
+        CRASHED.set(false);
+    }
+}
+
+/// Whether the last armed crash happened.
+#[cfg(test)]
+pub(crate) fn crashed() -> bool {
+    CRASHED.get()
+}
+
+/// Marks a durability step. Every durable write passes through one.
 pub(crate) fn fail_point(_name: &str) -> Result<()> {
     #[cfg(test)]
-    if FAIL_AT.with(|f| f.borrow().as_deref() == Some(_name)) {
-        bail!("injected failure at {_name}");
+    {
+        if FAIL_AT.with(|f| f.borrow().as_deref() == Some(_name)) {
+            bail!("injected failure at {_name}");
+        }
+        match CRASH.get() {
+            Some(0) => {
+                CRASHED.set(true);
+                bail!("injected crash at {_name}");
+            }
+            Some(n) => CRASH.set(Some(n - 1)),
+            None => {}
+        }
     }
     Ok(())
 }

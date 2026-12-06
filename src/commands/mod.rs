@@ -7,6 +7,9 @@ pub mod reveal;
 pub mod seal;
 pub mod status;
 
+#[cfg(test)]
+mod crash_tests;
+
 use std::path::PathBuf;
 
 use anyhow::Result;

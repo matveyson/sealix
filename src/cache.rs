@@ -129,6 +129,7 @@ impl Cache {
     pub fn save(&self) -> Result<()> {
         let path = self.dir.join(FILE);
         if self.entries.is_empty() {
+            storage::fail_point("cache.remove")?;
             match fs::remove_file(&path) {
                 Ok(()) => storage::sync_dir(&self.dir)?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
