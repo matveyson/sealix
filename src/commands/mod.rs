@@ -5,6 +5,7 @@ pub mod env;
 pub mod init;
 pub mod reveal;
 pub mod seal;
+pub mod status;
 
 use std::path::PathBuf;
 
