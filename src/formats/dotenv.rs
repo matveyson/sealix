@@ -101,6 +101,14 @@ pub fn parse(src: &[u8]) -> Result<Doc, ParseError> {
     Ok(doc)
 }
 
+/// A value's runtime content: wrapping quotes removed.
+pub fn unquote(raw: &[u8]) -> &[u8] {
+    match raw {
+        [q @ (b'"' | b'\''), inner @ .., last] if q == last => inner,
+        _ => raw,
+    }
+}
+
 /// Whether `raw` is exactly one value in this dialect (used to validate
 /// ciphertext restored from another file).
 pub fn is_value(raw: &[u8]) -> bool {
