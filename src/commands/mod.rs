@@ -3,6 +3,7 @@
 
 pub mod env;
 pub mod init;
+pub mod passwd;
 pub mod reveal;
 pub mod seal;
 pub mod status;

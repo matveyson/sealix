@@ -4,7 +4,7 @@ use clap::Parser;
 
 use sealix::{
     cli::{Cli, Command},
-    commands::{Context, env, init, reveal, seal, status},
+    commands::{Context, env, init, passwd, reveal, seal, status},
     prompt::Terminal,
     report::EXIT_ERROR,
 };
@@ -30,7 +30,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Env(args) => return env::run(&mut ctx, &args.files, &args.command),
         Command::Status(args) => return status::run(&mut ctx, &args.files),
         Command::Check(_) => "check",
-        Command::Passwd(_) => "passwd",
+        Command::Passwd(args) => return passwd::run(&mut ctx, args.no_rotate),
     };
     anyhow::bail!("`{name}` is not implemented yet")
 }
