@@ -4,6 +4,7 @@ pub mod commands;
 pub mod config;
 pub mod crypto;
 pub mod formats;
+pub mod journal;
 pub mod prompt;
 pub mod report;
 pub mod scan;

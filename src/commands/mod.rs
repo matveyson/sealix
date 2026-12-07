@@ -47,8 +47,15 @@ impl<'a> Context<'a> {
         Project::discover(&self.cwd)
     }
 
+    /// The clone's state directory. Refuses while a key rotation is unfinished.
     pub fn project_state(&self, project: &Project) -> Result<ProjectState> {
-        ProjectState::at(&self.state_root, &project.config.id, &project.root)
+        let state = ProjectState::at(&self.state_root, &project.config.id, &project.root)?;
+        if crate::journal::exists(&state) {
+            anyhow::bail!(
+                "an interrupted key rotation must be finished first: run `sealix passwd`"
+            );
+        }
+        Ok(state)
     }
 }
 
