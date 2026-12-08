@@ -145,6 +145,7 @@ pub fn seal(
 /// How a value envelope is written in the file's syntax.
 pub fn wrap(file: &Managed, envelope: &str) -> Vec<u8> {
     match Format::for_path(&file.path) {
+        Some(Format::Json) => format!("\"{envelope}\"").into_bytes(),
         Some(Format::Dotenv) | None => envelope.as_bytes().to_vec(),
     }
 }
@@ -258,5 +259,40 @@ mod tests {
             &envelope::open_file(&key.file_key(), &s.bytes).unwrap()[..],
             src
         );
+    }
+}
+
+#[cfg(test)]
+mod json_tests {
+    use super::*;
+    use crate::formats::{FileState, analyze};
+
+    #[test]
+    fn json_strings_become_json_string_envelopes() {
+        let key = MasterKey::generate();
+        let f = Managed {
+            rel: "config/app.json".into(),
+            path: "config/app.json".into(),
+            mode: Mode::Values,
+            skip: vec!["host".into()],
+        };
+        let src = br#"{"host": "db", "password": "p\"w", "port": 5432, "tags": ["a"]}"#;
+        let s = seal(&f, src, &analyze(&f, src).unwrap(), Some(&key), &no_cache);
+        assert_eq!(s.encrypted, 2);
+        let text = String::from_utf8(s.bytes.clone()).unwrap();
+        assert!(
+            text.starts_with(r#"{"host": "db", "password": "SLX[v1:str:"#),
+            "{text}"
+        );
+        assert!(
+            text.contains(r#"", "port": 5432, "tags": ["SLX[v1:str:"#),
+            "{text}"
+        );
+        let a = analyze(&f, &s.bytes).unwrap();
+        assert_eq!(a.state(), FileState::Sealed);
+        // The raw scalar, quotes and escapes included, is inside the ciphertext.
+        let pw = &a.doc.as_ref().unwrap().scalars[1];
+        let raw = envelope::open_value(&key.value_key(), &s.bytes[pw.content.clone()]).unwrap();
+        assert_eq!(&raw[..], br#""p\"w""#);
     }
 }

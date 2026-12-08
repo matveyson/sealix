@@ -2,6 +2,7 @@
 
 pub mod dotenv;
 pub mod full;
+pub mod json;
 pub mod policy;
 
 use std::{ops::Range, path::Path};
@@ -16,6 +17,7 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Dotenv,
+    Json,
 }
 
 impl Format {
@@ -24,12 +26,16 @@ impl Format {
         if name.starts_with(".env") || name.ends_with(".env") {
             return Some(Format::Dotenv);
         }
+        if name.ends_with(".json") {
+            return Some(Format::Json);
+        }
         None
     }
 
     pub fn parse(self, src: &[u8]) -> Result<Doc, ParseError> {
         match self {
             Format::Dotenv => dotenv::parse(src),
+            Format::Json => json::parse(src),
         }
     }
 
@@ -37,6 +43,7 @@ impl Format {
     pub fn is_scalar(self, raw: &[u8]) -> bool {
         match self {
             Format::Dotenv => dotenv::is_value(raw),
+            Format::Json => json::is_string(raw),
         }
     }
 }

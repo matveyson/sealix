@@ -348,7 +348,7 @@ mod tests {
             [
                 (".env*", Mode::Values),
                 ("certs/tls.pem", Mode::Full),
-                ("config/*.json", Mode::Values)
+                ("config/*.json", Mode::Full)
             ]
         );
         assert_eq!(p.config.files[0].exclude.len(), 3);
