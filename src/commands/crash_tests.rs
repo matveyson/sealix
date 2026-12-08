@@ -143,3 +143,102 @@ fn crash_during_seal_with_a_changed_value() {
         }
     }
 }
+
+mod rotation {
+    use super::*;
+    use crate::{
+        commands::{passwd, status},
+        config::{CONFIG_NAME, Project},
+        crypto::envelope,
+    };
+
+    const NEW: &str = "a different passphrase";
+
+    /// Every managed file decrypts with the key behind `pass`.
+    fn assert_consistent(sb: &Sandbox, pass: &str, step: usize) {
+        let p = Project::load(sb.root.path()).unwrap();
+        let key = p
+            .key
+            .unwrap_key(pass.as_bytes())
+            .unwrap_or_else(|_| panic!("step {step}: config key does not open with {pass:?}"));
+        for line in sb.read(".env").lines().chain(sb.read(".env.local").lines()) {
+            let (_, v) = line.split_once('=').unwrap();
+            assert!(
+                envelope::open_value(&key.value_key(), v.as_bytes()).is_ok(),
+                "step {step}"
+            );
+        }
+        let pem = sb.read("certs/tls.pem");
+        assert!(
+            envelope::open_file(&key.file_key(), pem.as_bytes()).is_ok(),
+            "step {step}"
+        );
+    }
+
+    #[test]
+    fn crash_during_rotation_recovers_without_passphrase() {
+        for step in 0.. {
+            let (sb, _) = sealed_project();
+            crash_after(Some(step));
+            let result = passwd::run(&mut sb.ctx(&mut Scripted::new(&[PASS, NEW, NEW])), false);
+            crash_after(None);
+            if !crashed() {
+                ok(result);
+                assert_consistent(&sb, NEW, step);
+                assert!(step > 4, "too few durability steps exercised");
+                break;
+            }
+            let p = Project::load(sb.root.path()).unwrap();
+            let journal_written = {
+                let mut io = Scripted::detached();
+                sb.ctx(&mut io).project_state(&p).is_err()
+            };
+            if !journal_written {
+                // Crashed before the journal: nothing changed.
+                assert_consistent(&sb, PASS, step);
+                continue;
+            }
+            // Other commands refuse until the rotation is finished.
+            assert!(seal::run(&mut sb.ctx(&mut Scripted::detached()), &[]).is_err());
+            assert!(status::run(&mut sb.ctx(&mut Scripted::detached()), &[]).is_err());
+            // Resume: no passphrase, no terminal.
+            ok(passwd::run(&mut sb.ctx(&mut Scripted::detached()), false));
+            assert_consistent(&sb, NEW, step);
+            ok(seal::run(&mut sb.ctx(&mut Scripted::detached()), &[]));
+        }
+    }
+
+    #[test]
+    fn concurrent_edit_during_recovery_is_a_conflict() {
+        // The first crash point after which the journal exists.
+        let (sb, sealed) = (0..)
+            .find_map(|step| {
+                let (sb, sealed) = sealed_project();
+                crash_after(Some(step));
+                let _ = passwd::run(&mut sb.ctx(&mut Scripted::new(&[PASS, NEW, NEW])), false);
+                crash_after(None);
+                let p = Project::load(sb.root.path()).unwrap();
+                let mut io = Scripted::detached();
+                let pending = sb.ctx(&mut io).project_state(&p).is_err();
+                pending.then_some((sb, sealed))
+            })
+            .unwrap();
+        assert_eq!(sb.read(".env"), sealed[0], "no file replaced yet");
+        sb.write(".env", "A=edited\n");
+        let err = passwd::run(&mut sb.ctx(&mut Scripted::detached()), false).unwrap_err();
+        assert!(err.to_string().contains("conflict"), "{err}");
+        // The old config is still in place: nothing published the new key.
+        assert!(
+            sb.read(CONFIG_NAME)
+                .contains(&Project::load(sb.root.path()).unwrap().config.key)
+        );
+        assert_consistent_old(&sb);
+    }
+
+    fn assert_consistent_old(sb: &Sandbox) {
+        let p = Project::load(sb.root.path()).unwrap();
+        let key = p.key.unwrap_key(PASS.as_bytes()).unwrap();
+        let pem = sb.read("certs/tls.pem");
+        assert!(envelope::open_file(&key.file_key(), pem.as_bytes()).is_ok());
+    }
+}
