@@ -58,7 +58,33 @@ pub fn check_glob(pattern: &str) -> Result<()> {
 /// Every file under `root` matched by the configuration. Overlapping rules
 /// with different modes are an error, raised before anything is changed.
 pub fn resolve(root: &Path, config: &Config) -> Result<Selection> {
-    let rules = config
+    let rules = rules(config)?;
+    let mut candidates = BTreeMap::new();
+    for rule in &rules {
+        let (base, depth) = walk_bounds(&rule.pattern);
+        walk(root, &base, depth, &mut candidates)?;
+    }
+    classify(&rules, candidates)
+}
+
+/// Like [`resolve`], for a given list of project-relative paths (e.g. the
+/// Git index) instead of the working tree.
+pub fn resolve_paths(root: &Path, config: &Config, rels: &[String]) -> Result<Selection> {
+    let candidates = rels
+        .iter()
+        .filter(|r| {
+            let name = r.rsplit('/').next().unwrap_or(r);
+            name != CONFIG_NAME
+                && !name.starts_with(TEMP_PREFIX)
+                && !r.split('/').any(|c| c == ".git")
+        })
+        .map(|r| (r.clone(), root.join(r)))
+        .collect();
+    classify(&rules(config)?, candidates)
+}
+
+fn rules(config: &Config) -> Result<Vec<Rule>> {
+    config
         .files
         .iter()
         .enumerate()
@@ -72,14 +98,10 @@ pub fn resolve(root: &Path, config: &Config) -> Result<Selection> {
                 skip: r.skip.clone(),
             })
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect()
+}
 
-    let mut candidates = BTreeMap::new();
-    for rule in &rules {
-        let (base, depth) = walk_bounds(&rule.pattern);
-        walk(root, &base, depth, &mut candidates)?;
-    }
-
+fn classify(rules: &[Rule], candidates: BTreeMap<String, PathBuf>) -> Result<Selection> {
     let mut files = Vec::new();
     let mut hits = vec![false; rules.len()];
     for (rel, path) in candidates {
