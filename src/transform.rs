@@ -146,7 +146,7 @@ pub fn seal(
 pub fn wrap(file: &Managed, envelope: &str) -> Vec<u8> {
     match Format::for_path(&file.path) {
         Some(Format::Json) => format!("\"{envelope}\"").into_bytes(),
-        Some(Format::Dotenv) | None => envelope.as_bytes().to_vec(),
+        Some(Format::Dotenv | Format::Yaml) | None => envelope.as_bytes().to_vec(),
     }
 }
 
@@ -294,5 +294,45 @@ mod json_tests {
         let pw = &a.doc.as_ref().unwrap().scalars[1];
         let raw = envelope::open_value(&key.value_key(), &s.bytes[pw.content.clone()]).unwrap();
         assert_eq!(&raw[..], br#""p\"w""#);
+    }
+}
+
+#[cfg(test)]
+mod yaml_tests {
+    use super::*;
+    use crate::formats::{FileState, analyze, splice};
+
+    #[test]
+    fn yaml_round_trip_restores_exact_scalars() {
+        let key = MasterKey::generate();
+        let f = Managed {
+            rel: "config/app.yaml".into(),
+            path: "config/app.yaml".into(),
+            mode: Mode::Values,
+            skip: vec![],
+        };
+        let src = "# sealix-skip: host\ndb:\n  host: db.local\n  password: 'it''s' # quoted\n  port: 5432\nflags:\n- yes\n- \"x\\ty\"\n";
+        let s = seal(
+            &f,
+            src.as_bytes(),
+            &analyze(&f, src.as_bytes()).unwrap(),
+            Some(&key),
+            &no_cache,
+        );
+        assert_eq!(s.encrypted, 3);
+        let sealed = analyze(&f, &s.bytes).unwrap();
+        assert_eq!(sealed.state(), FileState::Sealed);
+        let doc = sealed.doc.as_ref().unwrap();
+        let edits = doc
+            .scalars
+            .iter()
+            .filter(|sc| envelope::is_envelope(&s.bytes[sc.content.clone()]))
+            .map(|sc| {
+                let raw =
+                    envelope::open_value(&key.value_key(), &s.bytes[sc.content.clone()]).unwrap();
+                (sc.span.clone(), raw.to_vec())
+            })
+            .collect();
+        assert_eq!(String::from_utf8(splice(&s.bytes, edits)).unwrap(), src);
     }
 }

@@ -4,6 +4,7 @@ pub mod dotenv;
 pub mod full;
 pub mod json;
 pub mod policy;
+pub mod yaml;
 
 use std::{ops::Range, path::Path};
 
@@ -18,6 +19,7 @@ use crate::{
 pub enum Format {
     Dotenv,
     Json,
+    Yaml,
 }
 
 impl Format {
@@ -29,6 +31,9 @@ impl Format {
         if name.ends_with(".json") {
             return Some(Format::Json);
         }
+        if name.ends_with(".yaml") || name.ends_with(".yml") {
+            return Some(Format::Yaml);
+        }
         None
     }
 
@@ -36,6 +41,7 @@ impl Format {
         match self {
             Format::Dotenv => dotenv::parse(src),
             Format::Json => json::parse(src),
+            Format::Yaml => yaml::parse(src),
         }
     }
 
@@ -44,6 +50,7 @@ impl Format {
         match self {
             Format::Dotenv => dotenv::is_value(raw),
             Format::Json => json::is_string(raw),
+            Format::Yaml => yaml::is_string_scalar(raw),
         }
     }
 }
