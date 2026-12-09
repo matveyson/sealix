@@ -1,6 +1,7 @@
 //! Command implementations. Each takes a [`Context`] so tests can supply
 //! scripted input, temporary state directories and cheap KDF parameters.
 
+pub mod check;
 pub mod env;
 pub mod init;
 pub mod passwd;

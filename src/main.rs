@@ -4,7 +4,7 @@ use clap::Parser;
 
 use sealix::{
     cli::{Cli, Command},
-    commands::{Context, env, init, passwd, reveal, seal, status},
+    commands::{Context, check, env, init, passwd, reveal, seal, status},
     prompt::Terminal,
     report::EXIT_ERROR,
 };
@@ -23,14 +23,13 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let mut io = Terminal;
     let mut ctx = Context::from_env(&mut io)?;
-    let name = match cli.command {
-        Command::Init => return init::run(&mut ctx),
-        Command::Seal(args) => return seal::run(&mut ctx, &args.files),
-        Command::Reveal(args) => return reveal::run(&mut ctx, &args.files),
-        Command::Env(args) => return env::run(&mut ctx, &args.files, &args.command),
-        Command::Status(args) => return status::run(&mut ctx, &args.files),
-        Command::Check(_) => "check",
-        Command::Passwd(args) => return passwd::run(&mut ctx, args.no_rotate),
-    };
-    anyhow::bail!("`{name}` is not implemented yet")
+    match cli.command {
+        Command::Init => init::run(&mut ctx),
+        Command::Seal(args) => seal::run(&mut ctx, &args.files),
+        Command::Reveal(args) => reveal::run(&mut ctx, &args.files),
+        Command::Env(args) => env::run(&mut ctx, &args.files, &args.command),
+        Command::Status(args) => status::run(&mut ctx, &args.files),
+        Command::Check(args) => check::run(&mut ctx, args.staged),
+        Command::Passwd(args) => passwd::run(&mut ctx, args.no_rotate),
+    }
 }
