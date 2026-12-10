@@ -3,6 +3,11 @@ name = "sealix"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
+description = "Commit encrypted project secrets while keeping configuration readable"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["secrets", "encryption", "dotenv", "cli", "git"]
+categories = ["command-line-utilities", "cryptography"]
 
 [dependencies]
 anyhow = "1.0.105"
