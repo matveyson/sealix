@@ -178,6 +178,17 @@ mod tests {
     }
 
     #[test]
+    fn refuses_to_decrypt_without_terminal() {
+        let sb = Sandbox::new();
+        sb.write(".env", "A=1\n");
+        ok(init::run(
+            &mut sb.ctx(&mut Scripted::new(&["", PASS, PASS, "y"])),
+        ));
+        let err = load(&mut sb.ctx(&mut Scripted::detached()), &[]).unwrap_err();
+        assert!(err.to_string().contains("terminal"), "{err}");
+    }
+
+    #[test]
     fn wrong_passphrase_fails() {
         let sb = Sandbox::new();
         sb.write(".env", "A=1\n");
