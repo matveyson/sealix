@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="300" viewBox="0 0 880 300" role="img" aria-label="Sealix: your AI agent needs your code, not your credentials. API_KEY becomes an SLX envelope when sealed.">
+  <style>
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  </style>
+  <text x="440" y="92" text-anchor="middle" class="mono" font-size="76" font-weight="700">
+    <tspan fill="#8c959f" font-weight="400">SLX[</tspan><tspan fill="#d4472b">sealix</tspan><tspan fill="#8c959f" font-weight="400">]</tspan>
+  </text>
+  <text x="440" y="132" text-anchor="middle" class="sans" font-size="19" fill="#8c959f">your AI agent needs your code, not your credentials</text>
+
+  <rect x="40" y="168" width="800" height="104" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+  <circle cx="64" cy="188" r="5" fill="#d0d7de"/><circle cx="82" cy="188" r="5" fill="#d0d7de"/><circle cx="100" cy="188" r="5" fill="#d0d7de"/>
+  <text x="820" y="193" text-anchor="end" class="mono" font-size="13" fill="#8c959f">.env</text>
+
+  <text x="64" y="225" class="mono" font-size="18">
+    <tspan fill="#8c959f">−</tspan><tspan dx="10" fill="#0550ae">API_KEY</tspan><tspan fill="#8c959f">=</tspan><tspan fill="#1a7f37">"s3cr3t-9f2c7e71a0d4b8"</tspan>
+  </text>
+  <text x="64" y="255" class="mono" font-size="18">
+    <tspan fill="#b9311a">+</tspan><tspan dx="10" fill="#0550ae">API_KEY</tspan><tspan fill="#8c959f">=</tspan><tspan fill="#b9311a">SLX[v1:str:oKGio6SlpqeoqaqrrK2u…]</tspan>
+  </text>
+</svg>
