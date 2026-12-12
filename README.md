@@ -75,10 +75,10 @@ The details are in [Limitations](#limitations).
 Prebuilt binaries for Linux, macOS and Windows are on the
 [releases page](https://github.com/matveyson/sealix/releases/latest).
 
-Or build it with Cargo (Rust 1.89 or later):
+Or install it from [crates.io](https://crates.io/crates/sealix) with Cargo (Rust 1.89 or later):
 
 ```sh
-cargo install --locked --git https://github.com/matveyson/sealix sealix
+cargo install --locked sealix
 ```
 
 ## Quick start
