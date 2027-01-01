@@ -21,7 +21,7 @@ getrandom = "0.4.4"
 globset = "0.4.22"
 hkdf = "0.13.0"
 hmac = "0.13.0"
-rpassword = "7.5.5"
+rpassword = "8.0.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize"] }
 sha2 = "0.11.3"
